@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"one"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"type":"agent_message","text":"Preparing"}}
+{"type":"item.completed","item":{"type":"agent_message","text":"{\"action\":\"code\",\"reason\":\"missing coverage\",\"instruction\":\"add regression\",\"criteria_version\":1}"}}
+{"type":"turn.completed","usage":{}}
