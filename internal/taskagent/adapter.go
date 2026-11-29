@@ -100,6 +100,9 @@ func ReadReview(provider string, r taskproc.Result) (ReviewResult, error) {
 	if err := decode(provider, r, &review); err != nil {
 		return review, err
 	}
+	if review.Findings == nil {
+		return review, errors.New("Reviewer result must include a findings array")
+	}
 	switch review.Verdict {
 	case "pass":
 	case "changes_requested", "needs_evidence":
@@ -165,12 +168,16 @@ func run(ctx context.Context, provider, role string, in Request) (taskproc.Resul
 	if err != nil {
 		return taskproc.Result{}, err
 	}
+	inputPath := filepath.Join(in.JournalDir, "prompt.txt")
+	if err := os.WriteFile(inputPath, []byte(prompt), 0600); err != nil {
+		return taskproc.Result{}, err
+	}
 	env := append(os.Environ(), "TMPDIR="+in.Scratch, "XDG_CACHE_HOME="+in.Scratch, "PWD="+in.Dir)
 	var args []string
 	if provider == "codex" {
-		args, env, err = codexCommand(in, schema, prompt, env)
+		args, env, err = codexCommand(in, schema, env)
 	} else {
-		args, env = claudeCommand(in, role, schema, prompt, env)
+		args, env = claudeCommand(in, role, schema, env)
 	}
 	if err != nil {
 		return taskproc.Result{}, err
@@ -180,7 +187,7 @@ func run(ctx context.Context, provider, role string, in Request) (taskproc.Resul
 		roots = append(roots, in.Dir)
 	}
 	p, err := taskproc.Prepare(ctx, taskproc.Spec{StepID: in.StepID, Command: executable, Args: args, Env: env, Dir: in.Dir, Scratch: in.Scratch, JournalDir: in.JournalDir,
-		Stdout: filepath.Join(in.JournalDir, "stdout.log"), Stderr: filepath.Join(in.JournalDir, "stderr.log"), WriteRoots: roots})
+		Stdout: filepath.Join(in.JournalDir, "stdout.log"), Stderr: filepath.Join(in.JournalDir, "stderr.log"), Stdin: inputPath, WriteRoots: roots})
 	if err != nil {
 		return taskproc.Result{}, err
 	}

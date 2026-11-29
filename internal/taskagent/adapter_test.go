@@ -48,9 +48,10 @@ func TestDecodesBothProviders(t *testing.T) {
 
 func TestRejectsIncompleteOrInvalidAgentResults(t *testing.T) {
 	for name, body := range map[string]string{
-		"no result":       `{"type":"result","subtype":"success"}`,
-		"invalid verdict": `{"type":"result","subtype":"success","structured_output":{"verdict":"approved","findings":[]}}`,
-		"unsuccessful":    `{"type":"result","subtype":"error","structured_output":{"verdict":"pass","findings":[]}}`,
+		"no result":        `{"type":"result","subtype":"success"}`,
+		"missing findings": `{"type":"result","subtype":"success","structured_output":{"verdict":"pass"}}`,
+		"invalid verdict":  `{"type":"result","subtype":"success","structured_output":{"verdict":"approved","findings":[]}}`,
+		"unsuccessful":     `{"type":"result","subtype":"error","structured_output":{"verdict":"pass","findings":[]}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "out")
@@ -125,4 +126,25 @@ func requestFixture(t *testing.T, id, dir string) Request {
 	}
 	return Request{View: taskflow.View{Task: taskflow.Task{Goal: "Fix a Go task", CriteriaVersion: 1}, Candidate: &taskflow.Candidate{Commit: strings.Repeat("a", 40), CriteriaVersion: 1}},
 		StepID: id, Dir: dir, Scratch: scratch, JournalDir: journal, OnPrepared: func(taskproc.Identity) error { return nil }}
+}
+
+func TestLargeRolePromptReachesProvider(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS runner")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "codex")
+	script := "#!/bin/sh\nsize=$(/usr/bin/wc -c)\n[ \"$size\" -gt 1200000 ] || exit 47\nprintf '%s\\n' '{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"{\\\"verdict\\\":\\\"pass\\\",\\\"findings\\\":[]}\"}}' '{\"type\":\"turn.completed\"}'\n"
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("CODEX_HOME", filepath.Join(dir, "config"))
+	in := requestFixture(t, "long", t.TempDir())
+	in.View.Task.Policy.Reviewer = "codex"
+	in.View.Task.Notes = []string{strings.Repeat("a", 1300000)}
+	r, err := New().Review(t.Context(), in)
+	if err != nil || r.Verdict != "pass" {
+		t.Fatalf("did not deliver large prompt: %+v %v", r, err)
+	}
 }

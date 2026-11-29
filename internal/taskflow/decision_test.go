@@ -88,3 +88,15 @@ func TestDeliveryRequiresCurrentIndependentReview(t *testing.T) {
 		t.Fatalf("subsequent negative review: %v", err)
 	}
 }
+
+func TestDeliveryRejectsTargetSupersededByFailure(t *testing.T) {
+	v, d := deliveryFixture()
+	failure := v.Evidence[1]
+	failure.ID = "rerun"
+	failure.Passed = false
+	failure.ExitCode = 1
+	v.Evidence = append(v.Evidence, failure)
+	if err := DeliveryReady(v, d); !errors.Is(err, ErrTargetNotVerified) {
+		t.Fatalf("superseded test was accepted: %v", err)
+	}
+}

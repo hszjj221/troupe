@@ -29,11 +29,10 @@ func DeliveryEvidence(view View, d Decision) ([]string, error) {
 		return nil, err
 	}
 	candidate := *view.Candidate
-	if d.Impact != "" {
-		candidate.Impact = d.Impact
-		candidate.ImpactReason = d.ImpactReason
-		candidate.CriteriaVersion = d.CriteriaVersion
+	if assessed, ok := AssessedCandidate(view, d); ok {
+		candidate = assessed
 	}
+
 	if candidate.Commit == view.Task.Base {
 		return nil, errors.New("delivery requires a changed candidate")
 	}
@@ -41,7 +40,9 @@ func DeliveryEvidence(view View, d Decision) ([]string, error) {
 		return nil, ErrImpactRequired
 	}
 	var suite, review *Evidence
+	type testKey struct{ pkg, name string }
 	targets := map[string]Evidence{}
+	latest := map[testKey]string{}
 	for i := range view.Evidence {
 		e := &view.Evidence[i]
 		if e.ID == "" || e.Commit != candidate.Commit || e.CriteriaVersion != candidate.CriteriaVersion {
@@ -54,6 +55,7 @@ func DeliveryEvidence(view View, d Decision) ([]string, error) {
 			review = e
 		case "target":
 			targets[e.ID] = *e
+			latest[testKey{e.Package, e.Test}] = e.ID
 		}
 	}
 	if suite == nil || !suite.Passed || suite.ExitCode != 0 {
@@ -65,7 +67,7 @@ func DeliveryEvidence(view View, d Decision) ([]string, error) {
 			continue
 		}
 		e, ok := targets[id]
-		if !ok || !e.Matched || !e.Passed || e.ExitCode != 0 || e.Package == "" || e.Test == "" {
+		if !ok || latest[testKey{e.Package, e.Test}] != id || !e.Matched || !e.Passed || e.ExitCode != 0 || e.Package == "" || e.Test == "" {
 			return nil, fmt.Errorf("%w: %q", ErrTargetNotVerified, id)
 		}
 		if !slices.Contains(ids, id) {

@@ -96,12 +96,11 @@ func (e *Engine) Advance(ctx context.Context, id string) error {
 
 	out := taskdb.Outcome{Status: taskflow.Interrupted, Summary: "step canceled before execution"}
 	var identity *taskproc.Identity
-	var clean func() error
 	if stepCtx.Err() == nil {
 		if rejected != nil {
 			out = taskdb.Outcome{Status: taskflow.Failed, Summary: rejected.Error()}
 		} else {
-			out, clean = e.run(stepCtx, view, step, func(id taskproc.Identity) error {
+			out = e.run(stepCtx, view, step, func(id taskproc.Identity) error {
 				if err := e.Store.MarkRunning(stepCtx, step.ID, id); err != nil {
 					return err
 				}
@@ -118,11 +117,15 @@ func (e *Engine) Advance(ctx context.Context, id string) error {
 			return e.Store.HoldForRecovery(finishCtx, step.ID, recoveryReason(observation, err))
 		}
 	}
-	if clean != nil {
-		if err := clean(); err != nil {
-			out.Summary += ". Temporary checkout cleanup failed: " + err.Error()
-		}
+	// The command is settled, but a daemon shutdown must leave the intent
+	// available for restart to recover its output and any partial writes.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
+	if err := e.cleanup(view.Task, step); err != nil {
+		out.Summary += ". Step cleanup: " + err.Error()
+	}
+
 	if err := stepCtx.Err(); err != nil && out.Delivery == nil {
 		out.Status = taskflow.Interrupted
 		if errors.Is(err, context.DeadlineExceeded) {

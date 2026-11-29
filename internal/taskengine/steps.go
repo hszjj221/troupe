@@ -49,27 +49,27 @@ func (e *Engine) prepare(ctx context.Context, v taskflow.View) taskdb.Outcome {
 	return out
 }
 
-func (e *Engine) run(ctx context.Context, v taskflow.View, st taskflow.Step, onPrepared func(taskproc.Identity) error) (taskdb.Outcome, func() error) {
+func (e *Engine) run(ctx context.Context, v taskflow.View, st taskflow.Step, onPrepared func(taskproc.Identity) error) taskdb.Outcome {
 	w := workspace(v.Task)
 	switch st.Kind {
 	case "prepare_workspace":
-		return e.prepare(ctx, v), nil
+		return e.prepare(ctx, v)
 	case "ask":
 		out := outcome(st.Decision.Instruction)
 		out.TaskState = taskflow.WaitingUser
-		return out, nil
+		return out
 	case "block":
 		out := outcome(st.Decision.Reason)
 		out.TaskState = taskflow.Blocked
-		return out, nil
+		return out
 	case "deliver":
 		out := e.deliver(ctx, v, st)
-		return out, nil
+		return out
 	}
 	paths := e.paths(st)
 	for _, path := range []string{paths.journal, paths.scratch} {
 		if err := os.MkdirAll(path, 0700); err != nil {
-			return failure(err, true), nil
+			return failure(err, true)
 		}
 	}
 	request := taskagent.Request{View: v, StepID: st.ID, Dir: w.Path, JournalDir: paths.journal, Scratch: paths.scratch, OnPrepared: onPrepared}
@@ -80,11 +80,11 @@ func (e *Engine) run(ctx context.Context, v taskflow.View, st taskflow.Step, onP
 	case "lead":
 		decision, err := e.Roles.Lead(ctx, request)
 		if err != nil {
-			return failure(err, true), nil
+			return failure(err, true)
 		}
 		out := outcome(decision.Reason)
 		out.NextDecision = &decision
-		return out, nil
+		return out
 	case "code":
 		result, err := e.Roles.Code(ctx, request)
 		if err != nil {
@@ -92,34 +92,34 @@ func (e *Engine) run(ctx context.Context, v taskflow.View, st taskflow.Step, onP
 			// A later Leader can see and freeze the preserved edits through a new code step.
 			out := failure(err, errors.Is(err, taskproc.ErrIsolationUnavailable))
 			out.Summary += ". Inspect any retained edits in the worktree before proceeding"
-			return out, nil
+			return out
 		}
-		return freeze(ctx, w, v, st, result.Summary), nil
+		return freeze(ctx, w, v, st, result.Summary)
 	case "check":
 		input := checkInput(v, st, paths)
-		clean, err := taskgit.Checkout(ctx, w, input.Commit, paths.checkout)
+		_, err := taskgit.Checkout(ctx, w, input.Commit, paths.checkout)
 		if err != nil {
-			return failure(err, true), nil
+			return failure(err, true)
 		}
 		input.OnPrepared = onPrepared
 		ev, err := taskcheck.Run(ctx, input)
 		if err != nil {
-			return failure(err, errors.Is(err, taskproc.ErrIsolationUnavailable)), clean
+			return failure(err, errors.Is(err, taskproc.ErrIsolationUnavailable))
 		}
-		return checked(ev), clean
+		return checked(ev)
 	case "review":
-		clean, err := taskgit.Checkout(ctx, w, st.Decision.Commit, paths.checkout)
+		_, err := taskgit.Checkout(ctx, w, st.Decision.Commit, paths.checkout)
 		if err != nil {
-			return failure(err, true), nil
+			return failure(err, true)
 		}
 		request.Dir = paths.checkout
 		r, err := e.Roles.Review(ctx, request)
 		if err != nil {
-			return failure(err, errors.Is(err, taskproc.ErrIsolationUnavailable)), clean
+			return failure(err, errors.Is(err, taskproc.ErrIsolationUnavailable))
 		}
-		return reviewed(v, st, r, filepath.Join(paths.journal, "stdout.log")), clean
+		return reviewed(v, st, r, filepath.Join(paths.journal, "stdout.log"))
 	default:
-		return failure(fmt.Errorf("unknown internal step %q", st.Kind), true), nil
+		return failure(fmt.Errorf("unknown internal step %q", st.Kind), true)
 	}
 }
 
@@ -179,7 +179,9 @@ func checked(ev taskflow.Evidence) taskdb.Outcome {
 	summary := fmt.Sprintf("%s check passed at %s", ev.Kind, ev.Commit)
 	if !ev.Passed {
 		summary = fmt.Sprintf("%s check failed at %s (exit %d)", ev.Kind, ev.Commit, ev.ExitCode)
-		if ev.Kind == "target" && !ev.Matched {
+		if ev.Diagnostic != "" {
+			summary = ev.Diagnostic
+		} else if ev.Kind == "target" && !ev.Matched {
 			summary = fmt.Sprintf("target check did not run %s %s (exit %d)", ev.Package, ev.Test, ev.ExitCode)
 		}
 	}
@@ -199,9 +201,15 @@ func reviewed(v taskflow.View, st taskflow.Step, r taskagent.ReviewResult, log s
 	return out
 }
 
-func elapsed(st taskflow.Step, result *taskproc.Result) time.Duration {
+func (e *Engine) cleanup(task taskflow.Task, st taskflow.Step) error {
+	p := e.paths(st)
+	return errors.Join(taskgit.RemoveCheckout(workspace(task), p.checkout), os.RemoveAll(p.scratch))
+}
+
+func elapsed(st taskflow.Step, observed taskproc.Observation) time.Duration {
+	result := observed.Result
 	if result == nil || result.FinishedAt.IsZero() {
-		return 0
+		return observed.Elapsed
 	}
-	return max(0, result.FinishedAt.Sub(st.StartedAt))
+	return max(observed.Elapsed, result.FinishedAt.Sub(st.StartedAt))
 }

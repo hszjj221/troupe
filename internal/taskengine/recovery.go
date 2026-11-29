@@ -31,11 +31,17 @@ func (e *Engine) Recover(ctx context.Context) error {
 		}
 	}
 	out := e.reconcile(ctx, v, *st, obs)
-	out.Elapsed = elapsed(*st, obs.Result)
+	out.Elapsed = elapsed(*st, obs)
+	if err := e.cleanup(v.Task, *st); err != nil {
+		out.Summary += ". Step cleanup: " + err.Error()
+	}
 	return e.Store.Finish(ctx, st.ID, out)
 }
 
 func (e *Engine) reconcile(ctx context.Context, v taskflow.View, st taskflow.Step, obs taskproc.Observation) taskdb.Outcome {
+	if !obs.Started && v.Task.CancelRequested {
+		return taskdb.Outcome{Status: taskflow.Interrupted, Summary: "task canceled before the previous step launched"}
+	}
 	if st.Kind == "prepare_workspace" {
 		return e.prepare(ctx, v)
 	}

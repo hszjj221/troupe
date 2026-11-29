@@ -4,6 +4,9 @@ package taskproc
 
 import (
 	"context"
+	"encoding/json"
+
+	"errors"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -12,6 +15,20 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == "__session-probe" {
+		var err error
+		switch os.Args[2] {
+		case "setsid":
+			_, err = syscall.Setsid()
+		case "setpgid":
+			err = syscall.Setpgid(0, 0)
+		}
+		if errors.Is(err, syscall.EPERM) {
+			os.Exit(0)
+		}
+		os.Exit(19)
+	}
+
 	if len(os.Args) == 3 && os.Args[1] == "__step-worker" {
 		os.Exit(Worker(os.Args[2]))
 	}
@@ -147,4 +164,50 @@ func waitFor(t *testing.T, f func() bool) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+func TestProcessCannotLeaveOwnedGroup(t *testing.T) {
+	for _, call := range []string{"setsid", "setpgid"} {
+		t.Run(call, func(t *testing.T) {
+			spec, _ := probeSpec(t, "")
+			var err error
+			spec.Command, err = os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec.Args = []string{"__session-probe", call}
+			p := prepareProbe(t, spec)
+			if err := p.Start(); err != nil {
+				t.Fatal(err)
+			}
+			r, err := p.Wait(t.Context())
+			if err != nil || r.ExitCode != 0 {
+				t.Fatalf("step changed its process ownership: %+v %v", r, err)
+			}
+		})
+	}
+}
+
+func TestActiveRuntimeRemainsAfterForcedExit(t *testing.T) {
+	spec, _ := probeSpec(t, "wait")
+	p := prepareProbe(t, spec)
+	if err := p.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var used time.Duration
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(filepath.Join(spec.JournalDir, "elapsed.json"))
+		if err == nil && json.Unmarshal(data, &used) == nil && used >= time.Second {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if used < time.Second {
+		t.Fatalf("active time was not recorded: %s", used)
+	}
+	if err := syscall.Kill(-p.Identity().ProcessGroup, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { got, err := Observe(p.Identity()); return err == nil && !got.Active && got.Result == nil })
 }

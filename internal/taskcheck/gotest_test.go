@@ -17,6 +17,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "__step-worker" {
 		os.Exit(taskproc.Worker(os.Args[2]))
 	}
+	if len(os.Args) > 2 && os.Args[1] == "__go-check" {
+		os.Exit(Worker(os.Args[2:]))
+	}
 	os.Exit(m.Run())
 }
 
@@ -111,5 +114,33 @@ func TestMissingTargetIsNotPass(t *testing.T) {
 	e := checkRevision(t, w, repo.Head, "TestDoesNotExist")
 	if e.ExitCode != 0 || e.Passed || e.Matched {
 		t.Fatalf("missing test gave evidence: %+v", e)
+	}
+}
+
+func TestCheckCannotUseTestsOutsideTaskCheckout(t *testing.T) {
+	repo, w := testRepo(t)
+	root := t.TempDir()
+	dir, scratch, journal := filepath.Join(root, "checkout"), filepath.Join(root, "scratch"), filepath.Join(root, "journal")
+	for _, path := range []string{scratch, journal} {
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	clean, err := taskgit.Checkout(t.Context(), w, repo.Head, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := clean(); err != nil {
+			t.Error(err)
+		}
+	})
+	e, err := Run(t.Context(), Input{StepID: "outside", Commit: repo.Head, CriteriaVersion: 1, Dir: dir, Scratch: scratch, JournalDir: journal, LogPath: filepath.Join(journal, "stdout"),
+		Check: taskflow.CheckRequest{Kind: "target", Target: "candidate", Package: "strings", Test: "TestToUpper"}, OnPrepared: func(taskproc.Identity) error { return nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.ExitCode == 0 || e.Matched || e.Passed {
+		t.Fatalf("outside package used as project evidence: %+v", e)
 	}
 }

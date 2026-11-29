@@ -6,14 +6,14 @@ import (
 	"io"
 )
 
-func claudeCommand(in Request, role string, schema []byte, prompt string, env []string) ([]string, []string) {
+func claudeCommand(in Request, role string, schema []byte, env []string) ([]string, []string) {
 	tools := "Bash,Read,Glob,Grep"
 	if role == "coder" {
 		tools += ",Edit,Write"
 	}
 	env = append(env, "CLAUDE_CODE_TMPDIR="+in.Scratch)
 	return []string{"--print", "--output-format", "json", "--no-session-persistence", "--json-schema", string(schema), "--permission-mode", "dontAsk",
-		"--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands", "--tools", tools, "--allowedTools", tools, "--", prompt}, env
+		"--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands", "--tools", tools, "--allowedTools", tools}, env
 }
 
 func claudeOutput(r io.Reader) ([]byte, error) {

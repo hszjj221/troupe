@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hszjj221/troupe/internal/taskagent"
+	"github.com/hszjj221/troupe/internal/taskcheck"
 	"github.com/hszjj221/troupe/internal/taskdb"
 	"github.com/hszjj221/troupe/internal/taskflow"
 	"github.com/hszjj221/troupe/internal/taskgit"
@@ -21,6 +22,9 @@ import (
 func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "__step-worker" {
 		os.Exit(taskproc.Worker(os.Args[2]))
+	}
+	if len(os.Args) > 2 && os.Args[1] == "__go-check" {
+		os.Exit(taskcheck.Worker(os.Args[2:]))
 	}
 	os.Exit(m.Run())
 }
@@ -269,6 +273,11 @@ func TestRecoveryDoesNotRepeatUnknownWrite(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(v.Task.Worktree, "recover.txt"), []byte("previous writer"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	elapsed := 2 * time.Second
+	if err := os.WriteFile(filepath.Join(journal, "elapsed.json"), []byte("2000000000"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := v.Task.Remaining
 	if err := child.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -277,6 +286,9 @@ func TestRecoveryDoesNotRepeatUnknownWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	v = drive(t, e, s)
+	if before-v.Task.Remaining < elapsed {
+		t.Fatalf("recovered runtime was not charged: %v of %v", before-v.Task.Remaining, elapsed)
+	}
 	if v.Task.State != taskflow.WaitingUser || v.Candidate == nil || v.Steps[2].Status != taskflow.Interrupted {
 		t.Fatalf("unknown state was not preserved: %+v", v)
 	}

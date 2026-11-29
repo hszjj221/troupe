@@ -78,12 +78,22 @@ func Checkout(ctx context.Context, w Workspace, commit, target string) (func() e
 	if _, err := git(ctx, w.Repo.Root, "worktree", "add", "--detach", "--", target, commit); err != nil {
 		return nil, err
 	}
-	return func() error {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		_, err := git(ctx, w.Repo.Root, "worktree", "remove", "--force", "--", target)
+	return func() error { return RemoveCheckout(w, target) }, nil
+}
+
+func RemoveCheckout(w Workspace, target string) error {
+	if _, err := os.Lstat(target); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
 		return err
-	}, nil
+	}
+	if !filepath.IsAbs(target) || target == w.Path || target == w.Repo.Root {
+		return errors.New("cannot remove a primary or task worktree")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, err := git(ctx, w.Repo.Root, "worktree", "remove", "--force", "--", target)
+	return err
 }
 
 func HasChanges(ctx context.Context, w Workspace, commit string) (bool, error) {

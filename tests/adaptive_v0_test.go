@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -161,6 +162,8 @@ func TestBackgroundTaskOutlivesStartClient(t *testing.T) {
 	if source, err := os.ReadFile(filepath.Join(f.repo, "fix.go")); err != nil || !strings.Contains(string(source), "Value=12") {
 		t.Fatalf("source checkout modified: %s %v", source, err)
 	}
+	assertScratchRemoved(t, v)
+
 }
 
 func TestWaitingAndResumeUseSameTask(t *testing.T) {
@@ -178,6 +181,16 @@ func TestWaitingAndResumeUseSameTask(t *testing.T) {
 	if v.Task.ID != id || v.Task.State != taskflow.Delivered || v.Task.CriteriaVersion != 2 || v.Deliveries[0].CriteriaVersion != 2 {
 		t.Fatalf("revised task: %+v", v)
 	}
+	original := v.Deliveries[0]
+	f.cli("reply", "--json", id, "Confirm the same expected value against the revised requirement")
+	v = f.wait(id, func(v taskflow.View) bool {
+		return v.Task.State == taskflow.Delivered || v.Task.State == taskflow.Blocked
+	})
+	if v.Task.State != taskflow.Delivered || len(v.Deliveries) != 2 || v.Deliveries[0].Commit != original.Commit ||
+		v.Deliveries[0].CriteriaVersion != 2 || v.Deliveries[1].CriteriaVersion != 3 {
+		t.Fatalf("delivery history across correction: %+v", v)
+	}
+
 }
 
 func TestDaemonRestartReconcilesOldWriter(t *testing.T) {
@@ -219,6 +232,51 @@ func TestDaemonRestartReconcilesOldWriter(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(v.Task.Worktree, "writing")); err != nil {
 		t.Fatal(err)
 	}
+	assertScratchRemoved(t, v)
+
+}
+
+func assertScratchRemoved(t *testing.T, v taskflow.View) {
+	t.Helper()
+	for _, st := range v.Steps {
+		if st.Identity == nil {
+			continue
+		}
+		dir := filepath.Dir(st.Identity.JournalDir)
+		if _, err := os.Stat(filepath.Join(dir, "scratch")); !os.IsNotExist(err) {
+			t.Fatalf("scratch left after %s step: %v", st.Kind, err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "checkout")); !os.IsNotExist(err) {
+			t.Fatalf("checkout left after %s step: %v", st.Kind, err)
+		}
+	}
+}
+
+func TestGracefulRestartResumesInterruptedLeader(t *testing.T) {
+	f := newFixture(t, "graceful")
+	started := f.cli("start", "--json", "Recover the Leader after shutdown")
+	id := started.Task.ID
+	f.wait(id, func(v taskflow.View) bool {
+		if len(v.Steps) == 0 || v.Task.State != taskflow.Running {
+			return false
+		}
+		step := v.Steps[len(v.Steps)-1]
+		if step.Kind != "lead" || step.Identity == nil {
+			return false
+		}
+		marker := filepath.Join(filepath.Dir(step.Identity.JournalDir), "scratch", "leader-active")
+		_, err := os.Stat(marker)
+		return err == nil
+	})
+	f.stopDaemon(syscall.SIGTERM)
+	f.cli("status", "--json", id)
+	v := f.wait(id, func(v taskflow.View) bool {
+		return v.Task.State == taskflow.WaitingUser || v.Task.State == taskflow.Blocked
+	})
+	if v.Task.State != taskflow.WaitingUser || v.Task.StateReason != "Leader recovered" {
+		t.Fatalf("task after graceful restart: %+v", v)
+	}
+	assertScratchRemoved(t, v)
 }
 
 func TestProviderHelper(t *testing.T) {
@@ -226,7 +284,11 @@ func TestProviderHelper(t *testing.T) {
 	if provider == "" {
 		return
 	}
-	prompt := os.Args[len(os.Args)-1]
+	rawPrompt, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := string(rawPrompt)
 	_, raw, found := strings.Cut(prompt, "Troupe task record as JSON:\n")
 	if !found {
 		t.Fatal("prompt missing record")
@@ -258,8 +320,25 @@ func TestProviderHelper(t *testing.T) {
 		fmt.Print(`{"type":"result","subtype":"success","structured_output":{"summary":"fixed the regression"}}`)
 		os.Exit(0)
 	}
+	if os.Getenv("TROUPE_TEST_MODE") == "graceful" {
+		interrupted := false
+		for _, st := range r.Steps {
+			if st.Kind == "lead" && st.Status == taskflow.Interrupted {
+				interrupted = true
+			}
+		}
+		if !interrupted {
+			if err := os.WriteFile(filepath.Join(os.Getenv("TMPDIR"), "leader-active"), []byte("running"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(2 * time.Minute)
+			os.Exit(1)
+		}
+	}
 	d := taskflow.Decision{CriteriaVersion: r.Task.CriteriaVersion, Reason: "progress fixture"}
 	switch {
+	case os.Getenv("TROUPE_TEST_MODE") == "graceful":
+		d.Action, d.Instruction = "ask", "Leader recovered"
 	case os.Getenv("TROUPE_TEST_MODE") == "reply" && r.Task.CriteriaVersion == 1:
 		d.Action, d.Instruction = "ask", "Which value is expected?"
 	case os.Getenv("TROUPE_TEST_MODE") == "crash" && r.Candidate != nil:
@@ -268,7 +347,13 @@ func TestProviderHelper(t *testing.T) {
 		d.Action, d.Instruction = "code", "Set Value to 42"
 	default:
 		d.Commit = r.Candidate.Commit
-		switch len(r.Evidence) {
+		var current []taskflow.Evidence
+		for _, ev := range r.Evidence {
+			if ev.Commit == d.Commit && ev.CriteriaVersion == d.CriteriaVersion {
+				current = append(current, ev)
+			}
+		}
+		switch len(current) {
 		case 0:
 			d.Action = "check"
 			d.Check = &taskflow.CheckRequest{Kind: "target", Target: "candidate", Package: "example.org/fixture", Test: "TestRegression"}
@@ -277,7 +362,7 @@ func TestProviderHelper(t *testing.T) {
 			d.Check = &taskflow.CheckRequest{Kind: "suite", Target: "candidate"}
 		default:
 			d.Action, d.Impact, d.ImpactReason = "deliver", "small", "limited fixture"
-			d.EvidenceIDs = []string{r.Evidence[0].ID}
+			d.EvidenceIDs = []string{current[0].ID}
 		}
 	}
 	data, err := json.Marshal(d)

@@ -15,13 +15,11 @@ func ValidateDecision(view View, d Decision) error {
 	}
 	candidate := view.Candidate
 	if d.Impact != "" || d.ImpactReason != "" {
-		if candidate == nil || d.Commit != candidate.Commit {
-			return errors.New("impact must apply to the current candidate")
-		}
-		if !knownImpact(d.Impact) || strings.TrimSpace(d.ImpactReason) == "" {
-			return errors.New("impact level and rationale are required")
+		if _, ok := AssessedCandidate(view, d); !ok {
+			return errors.New("impact requires the current candidate, a valid level, and a rationale")
 		}
 	}
+
 	if d.Action != "check" && d.Check != nil {
 		return errors.New("check parameters require a check action")
 	}
@@ -85,4 +83,13 @@ func ValidateCheck(check CheckRequest) error {
 
 func knownImpact(impact string) bool {
 	return impact == "small" || impact == "large" || impact == "uncertain"
+}
+
+// AssessedCandidate validates and applies the assessment independently of the action.
+func AssessedCandidate(view View, d Decision) (Candidate, bool) {
+	if view.Candidate == nil || view.Candidate.Commit != d.Commit || d.CriteriaVersion != view.Task.CriteriaVersion ||
+		!knownImpact(d.Impact) || strings.TrimSpace(d.ImpactReason) == "" {
+		return Candidate{}, false
+	}
+	return Candidate{Commit: d.Commit, CriteriaVersion: d.CriteriaVersion, Impact: d.Impact, ImpactReason: d.ImpactReason}, true
 }

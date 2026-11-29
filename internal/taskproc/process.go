@@ -26,6 +26,7 @@ type Spec struct {
 	StepID, Command, Dir, Scratch, JournalDir, Stdout, Stderr string
 	Args, WriteRoots                                          []string
 	Env                                                       []string `json:"-"`
+	Stdin                                                     string
 }
 
 type Identity struct {
@@ -43,6 +44,7 @@ type Result struct {
 type Observation struct {
 	Active, Started bool
 	Result          *Result
+	Elapsed         time.Duration
 }
 
 type Prepared struct {
@@ -137,6 +139,21 @@ func normalize(spec Spec) (Spec, error) {
 				return Spec{}, fmt.Errorf("%w: log is inside a writable root", ErrIsolationUnavailable)
 			}
 		}
+	}
+	if spec.Stdin != "" {
+		if !filepath.IsAbs(spec.Stdin) {
+			return Spec{}, errors.New("stdin must be an absolute file path")
+		}
+		path, err := filepath.EvalSymlinks(spec.Stdin)
+		if err != nil {
+			return Spec{}, err
+		}
+		for _, root := range spec.WriteRoots {
+			if contains(root, path) {
+				return Spec{}, fmt.Errorf("%w: stdin is inside a writable root", ErrIsolationUnavailable)
+			}
+		}
+		spec.Stdin = path
 	}
 	if spec.Stdout == spec.Stderr {
 		return Spec{}, errors.New("stdout and stderr must use separate files")
@@ -254,6 +271,14 @@ func Observe(id Identity) (Observation, error) {
 		return Observation{}, err
 	}
 	observation.Started = err == nil
+	checkpoint, err := os.ReadFile(filepath.Join(id.JournalDir, "elapsed.json"))
+	if err == nil {
+		if err := json.Unmarshal(checkpoint, &observation.Elapsed); err != nil {
+			return Observation{}, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Observation{}, err
+	}
 	data, err := os.ReadFile(filepath.Join(id.JournalDir, "result.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return observation, nil

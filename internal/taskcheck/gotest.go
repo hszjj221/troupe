@@ -38,6 +38,10 @@ func Run(ctx context.Context, in Input) (taskflow.Evidence, error) {
 	if err != nil {
 		return taskflow.Evidence{}, err
 	}
+	exe, err := os.Executable()
+	if err != nil {
+		return taskflow.Evidence{}, err
+	}
 	var env []string
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
@@ -55,7 +59,7 @@ func Run(ctx context.Context, in Input) (taskflow.Evidence, error) {
 		env = append(env, item.key+"="+path)
 	}
 	env = append(env, "GOFLAGS=", "TMPDIR="+in.Scratch, "PWD="+in.Dir)
-	p, err := taskproc.Prepare(ctx, taskproc.Spec{StepID: in.StepID, Command: goBin, Args: args, Env: env, Dir: in.Dir, Scratch: in.Scratch,
+	p, err := taskproc.Prepare(ctx, taskproc.Spec{StepID: in.StepID, Command: exe, Args: append([]string{"__go-check", goBin}, args...), Env: env, Dir: in.Dir, Scratch: in.Scratch,
 		JournalDir: in.JournalDir, Stdout: in.LogPath, Stderr: filepath.Join(in.JournalDir, "stderr.log"), WriteRoots: []string{in.Dir, in.Scratch}})
 	if err != nil {
 		return taskflow.Evidence{}, err
@@ -127,8 +131,12 @@ func ReadResult(in Input, result taskproc.Result) (taskflow.Evidence, error) {
 	scan.Buffer(make([]byte, 64*1024), 8*1024*1024)
 	var passed bool
 	for scan.Scan() {
-		var event struct{ Action, Package, Test string }
+		var event struct{ Action, Package, Test, Output string }
 		if err := json.Unmarshal(scan.Bytes(), &event); err != nil {
+			continue
+		}
+		if event.Action == "scope_error" {
+			e.Diagnostic = event.Output
 			continue
 		}
 		if in.Check.Kind == "suite" {

@@ -74,6 +74,7 @@ type Evidence struct {
 	Matched, Passed                                           bool
 	Findings                                                  []Finding
 	Command                                                   []string
+	Diagnostic                                                string
 }
 
 type Finding struct {

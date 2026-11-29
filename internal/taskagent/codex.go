@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 )
 
-func codexCommand(in Request, schema []byte, prompt string, env []string) ([]string, []string, error) {
+func codexCommand(in Request, schema []byte, env []string) ([]string, []string, error) {
 	source := os.Getenv("CODEX_HOME")
 	if source == "" {
 		home, err := os.UserHomeDir()
@@ -36,7 +36,7 @@ func codexCommand(in Request, schema []byte, prompt string, env []string) ([]str
 	}
 	env = append(env, "CODEX_HOME="+home)
 	// The enclosing macOS sandbox controls writes for every provider.
-	args := []string{"-a", "never", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "danger-full-access", "--json", "--output-schema", schemaPath, prompt}
+	args := []string{"-a", "never", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "danger-full-access", "--json", "--output-schema", schemaPath, "-"}
 	return args, env, nil
 }
 

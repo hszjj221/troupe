@@ -84,11 +84,22 @@ func runScoped(spec workerSpec, disconnect <-chan struct{}, signals <-chan os.Si
 	}
 	cmd := exec.Command(sandboxBinary, append([]string{"-p", spec.Profile, spec.Command}, spec.Args...)...)
 	cmd.Dir = spec.Dir
+	if spec.Stdin != "" {
+		input, err := os.Open(spec.Stdin)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return result
+		}
+		defer input.Close()
+		cmd.Stdin = input
+	}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(stderr, err)
 		return result
 	}
+	stopTracking := trackElapsed(spec.JournalDir)
+	defer stopTracking()
 	finished := make(chan error, 1)
 	go func() { finished <- cmd.Wait() }()
 	select {
@@ -165,12 +176,36 @@ func createJSON(path string, value any) error {
 	return errors.Join(err, file.Sync(), file.Close())
 }
 
+func trackElapsed(dir string) func() {
+	start := time.Now()
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+				_ = publishJSON(dir, "elapsed", time.Since(start))
+			}
+		}
+	}()
+	return func() { close(done); <-stopped }
+}
+
 func publishResult(dir string, result Result) error {
-	temp := filepath.Join(dir, "result.tmp")
-	if err := createJSON(temp, result); err != nil {
+	return publishJSON(dir, "result", result)
+}
+
+func publishJSON(dir, name string, value any) error {
+	temp := filepath.Join(dir, name+".tmp")
+	if err := createJSON(temp, value); err != nil {
 		return err
 	}
-	if err := os.Rename(temp, filepath.Join(dir, "result.json")); err != nil {
+	if err := os.Rename(temp, filepath.Join(dir, name+".json")); err != nil {
 		return err
 	}
 	directory, err := os.Open(dir)

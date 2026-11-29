@@ -156,3 +156,16 @@ func TestWaitingTaskReleasesSlot(t *testing.T) {
 		t.Fatalf("waiting: %+v %v", v, err)
 	}
 }
+
+func TestRejectedDeliveryPinsIndependentReview(t *testing.T) {
+	s, _ := fixture(t)
+	d := taskflow.Decision{Action: "deliver", Commit: "candidate", Reason: "verify first", CriteriaVersion: 1, Impact: "large", ImpactReason: "changes exported behavior"}
+	lead := begin(t, s, "a", "lead", nil)
+	finish(t, s, lead, Outcome{Status: taskflow.Succeeded, Candidate: &taskflow.Candidate{Commit: "candidate", CriteriaVersion: 1}, NextDecision: &d})
+	reject := begin(t, s, "a", "reject_decision", &d)
+	finish(t, s, reject, Outcome{Status: taskflow.Failed, Summary: "an independent review is missing"})
+	v, err := s.View(t.Context(), "a")
+	if err != nil || !v.Task.RequiredReview || v.Candidate == nil || v.Candidate.Impact != "large" {
+		t.Fatalf("review requirement lost: %+v %v", v, err)
+	}
+}

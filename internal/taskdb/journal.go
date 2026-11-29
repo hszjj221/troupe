@@ -80,16 +80,15 @@ func (s *Store) Begin(ctx context.Context, taskID, kind string, d *taskflow.Deci
 		if kind == "lead" {
 			p.Task.Decisions++
 		}
-		if d != nil && kind != "reject_decision" && d.Impact != "" {
-			if p.Candidate == nil || p.Candidate.Commit != d.Commit || d.CriteriaVersion != p.Task.CriteriaVersion {
-				return ErrStaleDecision
-			}
-			p.Candidate.Impact, p.Candidate.ImpactReason = d.Impact, d.ImpactReason
-			p.Candidate.CriteriaVersion = d.CriteriaVersion
-			if d.Impact == "large" || d.Impact == "uncertain" {
-				p.Task.RequiredReview = true
+		if d != nil {
+			if candidate, ok := taskflow.AssessedCandidate(taskflow.View{Task: p.Task, Candidate: p.Candidate}, *d); ok {
+				p.Candidate = &candidate
+				if candidate.Impact == "large" || candidate.Impact == "uncertain" {
+					p.Task.RequiredReview = true
+				}
 			}
 		}
+
 		p.Pending = nil
 		p.Task.State, p.Task.StateReason = taskflow.Running, ""
 		b, err := json.Marshal(st)
