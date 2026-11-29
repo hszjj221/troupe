@@ -1,0 +1,1 @@
+{"type":"result","subtype":"success","is_error":false,"structured_output":{"verdict":"changes_requested","findings":[{"path":"fix.go","line":7,"summary":"Regression missing","detail":"Add coverage for an empty file"}]}}

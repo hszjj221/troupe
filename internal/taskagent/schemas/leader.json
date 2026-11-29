@@ -1,0 +1,97 @@
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "code",
+        "check",
+        "review",
+        "ask",
+        "deliver",
+        "block"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "instruction": {
+      "type": "string"
+    },
+    "commit": {
+      "type": "string"
+    },
+    "impact": {
+      "type": "string",
+      "enum": [
+        "",
+        "small",
+        "large",
+        "uncertain"
+      ]
+    },
+    "impact_reason": {
+      "type": "string"
+    },
+    "criteria_version": {
+      "type": "integer"
+    },
+    "check": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "suite",
+                "target"
+              ]
+            },
+            "target": {
+              "type": "string",
+              "enum": [
+                "base",
+                "candidate"
+              ]
+            },
+            "package": {
+              "type": "string"
+            },
+            "test": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "target",
+            "package",
+            "test"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "evidence_ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "action",
+    "reason",
+    "instruction",
+    "commit",
+    "impact",
+    "impact_reason",
+    "criteria_version",
+    "check",
+    "evidence_ids"
+  ],
+  "additionalProperties": false
+}
