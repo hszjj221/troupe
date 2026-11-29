@@ -52,6 +52,7 @@ func Worker(manifest string) int {
 		}
 	}
 	result := runScoped(spec, disconnect, signals)
+	result.FinishedAt = time.Now()
 	if err := publishResult(spec.JournalDir, result); err != nil {
 		return 1
 	}

@@ -167,3 +167,17 @@ func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd.Env = append(cmd.Env, "GIT_TERMINAL_PROMPT=0")
 	return cmd
 }
+
+// AtCandidate verifies that the task branch and working files match a frozen revision.
+func AtCandidate(ctx context.Context, w Workspace, commit string) (bool, error) {
+	admin, err := w.admin(ctx)
+	if err != nil {
+		return false, err
+	}
+	head, err := git(ctx, w.Repo.Root, "--git-dir="+admin, "rev-parse", "--verify", "HEAD")
+	if err != nil || head != commit {
+		return false, err
+	}
+	status, err := git(ctx, w.Repo.Root, "--git-dir="+admin, "--work-tree="+w.Path, "status", "--porcelain", "--untracked-files=normal")
+	return status == "", err
+}

@@ -37,6 +37,7 @@ type Result struct {
 	ExitCode       int
 	Canceled       bool
 	Stdout, Stderr string
+	FinishedAt     time.Time
 }
 
 type Observation struct {
