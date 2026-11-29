@@ -65,6 +65,7 @@ type Step struct {
 	ID, TaskID, Kind, Status, Summary string
 	Decision, NextDecision            *Decision
 	Identity                          *taskproc.Identity
+	StartedAt                         time.Time
 }
 
 type Evidence struct {
