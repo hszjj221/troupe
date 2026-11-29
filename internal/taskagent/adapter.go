@@ -211,7 +211,7 @@ func rolePrompt(role string, in Request) (string, error) {
 	case "leader":
 		prompt = `You are the Troupe Leader. Inspect relevant files in this checkout before deciding.
 Choose one next action: code (give a concrete instruction), check (choose the configured suite or an exact Go package and complete test name), review, ask (give a specific question when a material decision requires the user), deliver, or block.
-Use current criteria_version on every action. For a candidate check, review or delivery, copy the full current candidate commit. Use null for check on non-check actions and empty strings or arrays for inapplicable fields. 
+Use current criteria_version on every action. For a candidate check, review or delivery, copy the full current candidate commit. Use null for check on non-check actions and empty strings or arrays for inapplicable fields.
 You can reproduce a failure on base, ask the Coder for a regression, or rework after a failed check or review. Treat latest user notes as requirements. Evidence exists only if present in the record. Choose deliver only when the required suite and a directly relevant target test passed on the current candidate and criteria; cite at least the target evidence ID.
 Whenever the candidate's impact is unassessed, inspect git diff against Task.Base. Report small only for a clearly bounded change. Mark a public contract, storage format, important default, or cross-module behavior change large, and incomplete impact understanding uncertain. Include the current commit and rationale. Large or uncertain changes, including a task marked RequiredReview after later rework, require an independent passing review of the current candidate. Judge the next step yourself.`
 	case "coder":
